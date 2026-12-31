@@ -614,7 +614,9 @@
     const track = catalog?.formats.find(f => f.key === chosen[0]);
     language.textContent = !chosen.length ? "请选择音轨" : chosen.length>1 ? "已选 "+chosen.length+" 条音轨" :
       (tracks.querySelector("input:checked + div strong")?.textContent || "").replace(" · 默认","") + (track ? " · "+(track.a.startsWith("mp4a") ? "AAC" : track.a.toUpperCase()) : "");
-    const targetFormat = preset.value === "smart" ? "智能 MP4 · "+(v?.v?.startsWith("avc") && v.range === "SDR" ? "H.264" : "HEVC") : preset.selectedOptions[0]?.text || "";
+    const isAv1 = /^(av01|av1)/i.test(v?.v || "") && catalog?.macAv1 && !cut.input.checked;
+    const smartCodec = v?.v?.startsWith("avc") && v.range === "SDR" ? "H.264" : isAv1 ? "原生 AV1" : "HEVC";
+    const targetFormat = preset.value === "smart" ? "智能 MP4 · " + smartCodec : preset.selectedOptions[0]?.text || "";
     outputBlock.querySelector(".value").textContent = targetFormat;
     const formatName = ["smart","mp4","hevc"].includes(preset.value) ? "MP4" : preset.value === "auto" ? "" : targetFormat.split(" · ")[0];
     start.replaceChildren(
@@ -643,11 +645,9 @@
       note.textContent =
         "输出 MP4 · " +
         (v?.w ? v.w + " × " + v.h + " · " : "") +
-        (v?.v?.startsWith("avc") && v?.range === "SDR"
-          ? "H.264"
-          : "优先 HEVC") +
+        smartCodec +
         (mode === "full" ? " + AAC" : "") +
-        "。兼容轨道直接复制，其他按需转码。";
+        "。" + (isAv1 ? "本机支持 AV1，兼容时原码直封装；必要时仅转音频。" : "兼容轨道直接复制；必要时优先硬件转码。");
     } else if (mode === "audio" && cut.input.checked && preset.value === "auto")
       note.textContent = "精确截取时音频转为 M4A · AAC。";
     if (mode === "full" && selected().length > 1)
@@ -692,6 +692,11 @@
     const vs = data.formats
       .filter((f) => f.video)
       .sort((a, b) => b.w * b.h - a.w * a.h || b.fps - a.fps);
+    if (vs.length && !vs[0].nativeSmart) {
+      const best = vs[0];
+      const i = vs.findIndex(f => f.nativeSmart && f.w === best.w && f.h === best.h && f.fps === best.fps && f.range === best.range);
+      if (i > 0) vs.unshift(vs.splice(i, 1)[0]);
+    }
     let aud = data.formats.filter((f) => f.audio && !f.video);
     if (!aud.length) aud = data.formats.filter((f) => f.audio);
     aud.sort(
@@ -721,6 +726,7 @@
         f.v.split(".")[0].toUpperCase(),
         f.ext.toUpperCase(),
         f.audio ? "带声音" : "",
+        f.nativeSmart ? "适合 Mac" : "",
         size(f.size),
       ];
       quality.add(new Option(parts.filter(Boolean).join(" · "), f.key));

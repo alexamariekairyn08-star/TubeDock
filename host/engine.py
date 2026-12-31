@@ -1,14 +1,19 @@
 """TubeDock. Resolve stream URLs locally and validate destination settings."""
 
+import ctypes
 import errno
+import functools
 import hashlib
 import http.cookiejar
 import json
 import os
+import platform
+import queue
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -135,6 +140,38 @@ def catalog(info):
     return rows
 
 
+@functools.lru_cache(maxsize=8)
+def supports_hw_decode(codec):
+    fourcc = {"h264": "avc1", "hevc": "hvc1", "av1": "av01", "vp9": "vp09"}.get(codec)
+    if not fourcc or platform.system() != "Darwin":
+        return False
+    try:
+        vt = ctypes.CDLL("/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox")
+        fn = vt.VTIsHardwareDecodeSupported
+        fn.argtypes = [ctypes.c_uint32]
+        fn.restype = ctypes.c_bool
+        return bool(fn(int.from_bytes(fourcc.encode("ascii"), "big")))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def supports_av1_mp4():
+    # Modern Apple Silicon/macOS AVFoundation can play Main-profile AV1 in MP4.
+    # Use conservative capability detection, never assume support for all Macs.
+    try:
+        major = int(platform.mac_ver()[0].split(".")[0])
+    except (ValueError, IndexError):
+        return False
+    return major >= 26 and platform.machine() == "arm64" and supports_hw_decode("av1")
+
+
+def likely_native(item):
+    codec = (item.get("v") or "").lower()
+    return codec.startswith(("avc", "h264", "hev", "hvc")) or (
+        codec.startswith(("av01", "av1")) and supports_av1_mp4()
+    )
+
+
 def choose(rows, request):
     items = [row[0] for row in rows.values()]
     mode, preset = request.get("mode"), request.get("preset")
@@ -158,6 +195,11 @@ def choose(rows, request):
             if not vs:
                 raise Problem("没有符合画质上限的规格。")
         best = max(vs, key=lambda x: ((x["h"] or 0) * (x["w"] or 0), x["fps"] or 0))
+        if preset == "smart":
+            # Keep the same size, cadence and dynamic range before preferring
+            # a natively playable stream. Never silently reduce quality tier.
+            peers = [x for x in vs if all(x[k] == best[k] for k in ("w", "h", "fps", "range"))]
+            best = max(peers, key=lambda x: (likely_native(x), x is best, x.get("rate") or 0))
         video = best["key"]
         tracks = tracks or [best]
         audios = [
@@ -242,7 +284,7 @@ def verify(file, video, n, expected):
 def audio_plan(preset, codec):
     if preset == "auto":
         return "copy", {"aac": "m4a", "opus": "opus", "vorbis": "ogg"}.get(codec, "mka")
-    if preset in ("mp4", "hevc", "aac"):
+    if preset in ("mp4", "hevc", "av1mp4", "aac"):
         return ("copy" if codec == "aac" else "aac"), "m4a"
     if preset in ("webm", "opus"):
         return (
@@ -283,13 +325,20 @@ def render(
     ac = [meta[k]["audio"][0]["codec_name"] for k in keys]
     if preset == "smart":
         # QuickTime-compatible MP4. Never silently substitute WebM for MP4.
-        preset = (
-            "mp4"
-            if vc == "h264"
-            and v.get("pix_fmt") == "yuv420p"
-            and v.get("color_transfer") not in ("smpte2084", "arib-std-b67")
-            else "hevc"
-        )
+        if (
+            vc == "av1" and not clip and supports_av1_mp4()
+            and v.get("profile") == "Main"
+            and v.get("pix_fmt") in ("yuv420p", "yuv420p10le")
+        ):
+            preset = "av1mp4"  # internal only: copy video, normalize audio to AAC
+        else:
+            preset = (
+                "mp4"
+                if vc == "h264"
+                and v.get("pix_fmt") == "yuv420p"
+                and v.get("color_transfer") not in ("smpte2084", "arib-std-b67")
+                else "hevc"
+            )
     if clip:
         expected = clip[1] - clip[0]
         if not v and preset == "auto":
@@ -313,7 +362,7 @@ def render(
             else:
                 ext = "mkv"
         else:
-            ext = "mp4" if preset == "hevc" else preset
+            ext = "mp4" if preset in ("hevc", "av1mp4") else preset
         if preset == "mp4" and (clip or vc != "h264" or v.get("pix_fmt") != "yuv420p"):
             enc = "h264_videotoolbox"
         if preset == "hevc" and (clip or vc != "hevc"):
@@ -324,7 +373,14 @@ def render(
         ext = audio_plan(preset, ac[0])[1]
     out = dest.with_suffix("." + ext)
     args = []
-    for p, _ in inputs.values():
+    hw_decode = bool(
+        v and enc.endswith("_videotoolbox") and supports_hw_decode(vc)
+        # HDR tone-mapping operates on host frames and uses its existing path.
+        and not (preset == "mp4" and v.get("color_transfer") in ("smpte2084", "arib-std-b67"))
+    )
+    for key, (p, _) in inputs.items():
+        if hw_decode and key == vkey:
+            args += ["-hwaccel", "videotoolbox"]
         if clip:
             args.extend(["-ss", str(clip[0])])
         args.extend(["-i", str(p)])
@@ -444,25 +500,62 @@ def render(
             return subprocess.run(
                 cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False
             )
-        with subprocess.Popen(
-            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        # FFmpeg reports media timestamps; never report fake percent on an
+        # indeterminate mux/verification. Drain stdout while stderr goes to a file.
+        cmd[1:1] = ["-progress", "pipe:1", "-stats_period", "0.5", "-nostats"]
+        updates = queue.Queue()
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=errors, text=False
         ) as proc:
+            def read_progress():
+                values = {}
+                for raw in proc.stdout:
+                    key, _, value = raw.decode(errors="replace").strip().partition("=")
+                    if key == "progress":
+                        updates.put(values)
+                        values = {}
+                    else:
+                        values[key] = value
+            thread = threading.Thread(target=read_progress, daemon=True)
+            thread.start()
             try:
-                while True:
+                while proc.poll() is None or thread.is_alive() or not updates.empty():
                     check()
                     try:
-                        _, err = proc.communicate(timeout=0.45)
-                        return subprocess.CompletedProcess(
-                            cmd, proc.returncode, stderr=err
-                        )
-                    except subprocess.TimeoutExpired:
+                        row = updates.get(timeout=0.25)
+                    except queue.Empty:
                         continue
+                    try:
+                        elapsed = max(0, int(row["out_time_us"]) / 1_000_000)
+                        rate = float(row.get("speed", "0").rstrip("x") or "0")
+                    except (KeyError, ValueError):
+                        continue
+                    if expected and elapsed and expected > 0:
+                        value = min(0.99, elapsed / expected)
+                        eta = max(0, round((expected - elapsed) / rate)) if rate > 0 else None
+                        status = f"正在处理 · {label} · {value:.0%}"
+                        if rate > 0:
+                            status += f" · {rate:.2f}×"
+                        if eta is not None:
+                            status += f" · 约 {eta // 60} 分 {eta % 60} 秒"
+                        emit(status, value)
+                errors.seek(0)
+                return subprocess.CompletedProcess(cmd, proc.wait(), stderr=errors.read())
             except BaseException:
                 proc.kill()
-                proc.communicate()
+                proc.wait()
+                thread.join(timeout=1)
                 raise
 
     p = run(args)
+    if p.returncode and hw_decode:
+        # Hardware decode can fail for individual profiles or FFmpeg builds.
+        # Retain hardware encoding on retry, rather than falling straight to CPU.
+        pos = args.index("-hwaccel")
+        del args[pos:pos + 2]
+        label += "（软件解码回退）"
+        emit("正在处理 · " + label, None)
+        p = run(args)
     if p.returncode and enc.endswith("_videotoolbox"):
         enc2 = "libx264" if preset == "mp4" else "libx265"
         pos = args.index(enc)
@@ -481,14 +574,14 @@ def render(
     m = verify(out, v, len(keys), expected)
     if subtitles and len(m["subtitle"]) != len(subtitles):
         raise Problem("字幕轨道数量不符，请改用单独保存。")
-    if preset in ("mp4", "hevc", "aac") and any(
+    if preset in ("mp4", "hevc", "av1mp4", "aac") and any(
         a["codec_name"] != "aac" for a in m["audio"]
     ):
         raise Problem("音频编码校验失败。")
     if (
         v
-        and preset in ("mp4", "hevc")
-        and m["video"][0]["codec_name"] != ("h264" if preset == "mp4" else "hevc")
+        and preset in ("mp4", "hevc", "av1mp4")
+        and m["video"][0]["codec_name"] != {"mp4": "h264", "hevc": "hevc", "av1mp4": "av1"}[preset]
     ):
         raise Problem("目标编码校验失败。")
     if (
@@ -651,7 +744,8 @@ def process(req, ydl, root, emit):
             **extras.inspect(info),
             "signedIn": bool(req.get("session")),
             "duration": info.get("duration"),
-            "formats": [x[0] for x in rows.values()],
+            "formats": [dict(x[0], nativeSmart=likely_native(x[0])) if x[0]["video"] else x[0] for x in rows.values()],
+            "macAv1": supports_av1_mp4(),
         }
     if req["action"] == "benchmark":
         fmt = rows.get(req.get("video"))

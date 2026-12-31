@@ -61,8 +61,8 @@ function card(j) {
   const transferring = ["running","paused","failed"].includes(j.state);
   if (transferring) {
     const p = el("progress");
-    p.ariaLabel = j.title + " 下载进度";
-    if (!processing && j.value != null) p.value = j.value;
+    p.ariaLabel = j.title + (processing ? " 处理进度" : " 下载进度");
+    if (j.value != null) p.value = j.value;
     if (j.state === "running" || j.value != null) body.append(p);
     if (!processing && j.total && j.value != null) {
       const metrics = el("div","","row metrics");

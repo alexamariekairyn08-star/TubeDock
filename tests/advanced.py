@@ -123,10 +123,10 @@ def run(root, info):
             x["codec_name"]
             for x in s["streams"]
             if x["codec_type"] in ("video", "audio")
-        ] == ["hevc", "aac"]
-        assert s["streams"][0]["codec_tag_string"] == "hvc1"
+        ] == (["av1", "aac"] if engine.supports_av1_mp4() else ["hevc", "aac"])
+        assert s["streams"][0]["codec_tag_string"] == ("av01" if engine.supports_av1_mp4() else "hvc1")
         assert s["format"]["tags"]["title"] == info["title"]
-        print("PASS AV1 MP4 + Opus to HEVC hvc1 / AAC MP4 and title")
+        print("PASS AV1 MP4 + Opus to native AV1 or HEVC / AAC MP4 and title")
         f, en, _zh, jpg = job(options=opts)
         s = probe(f)
         assert (

@@ -4,12 +4,13 @@
 
 [简体中文完整版](README.zh-CN.md) · [Agent installation guide](AGENTS.md) · [Privacy](PRIVACY.md)
 
-Current version: **3.1.0** (native engine 3.0.2). TubeDock is an independent, unofficial project, not affiliated with YouTube, Google or Microsoft.
+Current version: **3.2.0**. TubeDock is an independent, unofficial project, not affiliated with YouTube, Google or Microsoft.
 
 - Fluent-style download panel and side-panel manager; light, dark and system themes.
 - Choose quality, audio tracks, output format, subtitles and chapters.
 - Queue management, configurable parallel transfers, pause/resume and integrity checks.
-- Local processing with FFmpeg, including compatible hardware-assisted encoding on Apple Silicon.
+- Smart MP4 preserves compatible H.264, HEVC and AV1 video streams, converting only audio when necessary. AV1 copy requires macOS 26 or newer and a supported Apple Silicon hardware decoder; the actual stream profile is checked.
+- When video must be encoded, TubeDock tries VideoToolbox hardware decoding and encoding first where supported, then falls back to software decoding with hardware encoding, or software encoding. Processing reports real media-time progress and estimated time when available.
 - No hosted download service. Only download content you own, are authorized to download, or that the platform permits downloading; respect applicable copyright and platform terms. DRM and live-stream downloading are not supported.
 
 ## Install with an agent
