@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.ruff_cache/
+.DS_Store
+*.zip
+*.log
+*.pem
+*.key
+.env*
+tests/*.png

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TubeDock · 下载管理</title>
+    <link rel="stylesheet" href="manager.css" />
+    <script src="appearance.js" defer></script>
+    <script src="manager.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <img src="icon48.png" alt="" /><b>TubeDock</b
+      ><button id="folder" title="打开目录" aria-label="打开目录"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 5q0-1 1-1h6l3 3h7q1 0 1 1v11H3z"/></svg></button>
+    </header>
+    <nav>
+      <button id="queue" aria-pressed="true">任务</button
+      ><button id="history">历史</button><button id="settings">设置</button>
+    </nav>
+    <div id="summary">
+      <div>
+        <small>当前总速度</small>
+        <div><strong id="rate">0</strong> MB/s</div>
+      </div>
+      <div id="counts"></div>
+    </div>
+    <p role="status" id="message"></p>
+    <main id="tasks">
+      <div id="list"></div>
+      <button id="clear" hidden>清除已完成和已取消记录</button>
+    </main>
+    <form hidden>
+      <label>外观主题<select id="appearance">
+        <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+      </select></label>
+      <p>立即应用到下载面板和侧栏。</p>
+      <label
+        >同时下载的任务数<select id="parallel">
+          <option>1</option>
+          <option>2</option>
+          <option>3</option>
+          <option>4</option>
+        </select></label
+      >
+      <label
+        >每个任务的最大连接数<select id="lanes">
+          <option>1</option>
+          <option>2</option>
+          <option>4</option>
+          <option>6</option>
+          <option>8</option>
+        </select></label
+      >
+      <p>
+        分段失败时会自动减少连接数。修改并发设置后，新启动和恢复的任务生效。
+      </p>
+      <label>保存目录<input id="directory" type="text" required /></label>
+      <p>
+        输入个人目录或外接磁盘上已有的文件夹路径。默认使用
+        ~/Downloads/TubeDock。
+      </p>
+      <label>命名模板<input id="pattern" required maxlength="110" /></label>
+      <p>
+        可用字段
+        {title}、{id}、{channel}、{quality}、{mode}、{date}。文件扩展名自动添加。
+      </p>
+      <output></output><button class="primary" type="submit">保存设置</button
+      ><button id="reset" type="button">填入默认值</button>
+      <hr />
+      <h2>本机下载引擎</h2>
+      <p id="engine" role="status"></p>
+      <p>从 PyPI 安装 yt-dlp 稳定版，供后续任务使用。当前任务不受影响。</p>
+      <button type="button" id="upgrade">检查并更新</button>
+      <button type="button" id="rollback" hidden>恢复随附版本</button>
+    </form>
+  </body>
+</html>

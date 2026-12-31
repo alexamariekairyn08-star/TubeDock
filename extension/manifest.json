@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "TubeDock · 视频下载",
+  "description": "点击下载时可复用当前 YouTube 登录状态，在 Mac 本地下载、合并与转码已获许可的视频。",
+  "version": "3.1.0",
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "activeTab",
+    "cookies",
+    "sidePanel"
+  ],
+  "action": {
+    "default_title": "TubeDock · 下载管理",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["route.js", "appearance.js", "panel.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqZjxl9T29oXmGZ/QgUZ7u+/IL9a+s70zSBwqXUfXkmdoc8vZ0diKdCL4XiWSDlzDz+Bjs0099DL+sd0vRgKu+dG0s7VTk/7jcdwx2/kY5X53j/aQOSH4+VmIh5tMCwxCuAP0/hSbFbX/aJWkB0c7/zWbQpte2E6MV9BXpPcLKK3xKe5h55/vEyJlj14Aj8Ty4zVukM3RigUwjwQoLpLNs65GSWbnS871MnbuE9c6bWVgSuTBvyprm8cf3P6K0csOMtHrOjejI3zxrlXsu4wUwRW+GCLmJUQ3zjnWEbwEH7vd29E8/iPCaUiPxDqAJD1ll4Fz+EjpDbzVrgBZy3OL/wIDAQAB",
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "host_permissions": ["https://www.youtube.com/*", "https://youtube.com/*"],
+  "side_panel": {
+    "default_path": "manager.html"
+  }
+}
